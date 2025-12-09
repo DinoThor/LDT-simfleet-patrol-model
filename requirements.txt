@@ -1,0 +1,2 @@
+kserve
+git+https://github.com/dinothor/simfleet.git@deploy-offline/police-patrol#egg=simfleet

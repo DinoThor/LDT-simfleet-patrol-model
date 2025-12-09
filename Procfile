@@ -1,0 +1,1 @@
+web: python simfleet_model_server.py --model_name patrol-sim --version
