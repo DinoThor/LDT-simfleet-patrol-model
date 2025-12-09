@@ -1,13 +1,10 @@
 import asyncio
-import io
 import json
 import logging
 import tempfile
+from typing import Dict, Union, AsyncIterator, Any, List
 
-import kserve
-from typing import Dict, Union, AsyncIterator, Any
-
-from kserve import InferRequest, InferResponse
+from kserve import InferRequest, InferResponse, Model, model_server, ModelServer
 from kserve.protocol.grpc.grpc_predict_v2_pb2 import ModelInferRequest
 from pyjabber.server import Server
 from pyjabber.server_parameters import Parameters
@@ -22,7 +19,7 @@ EMERGENCIES_COORDS_KEY = "EMERGENCIES_COORDS"
 class BadParametersException(Exception):
     pass
 
-class PatrolRoutingModel(kserve.Model):
+class PatrolRoutingModel(Model):
     """
     A KServe model class to wrap a simfleet model
     orientated to cover the DVRP in the context of police patrol
@@ -41,24 +38,33 @@ class PatrolRoutingModel(kserve.Model):
         self.server_task = None
         self.load()
 
+    def get_input_types(self) -> List[Dict]:
+        return [
+            {
+                "name": "ROUTE_<id>",
+                "shape": [-1, 2],
+                "datatype": "FP64"
+            },
+            {
+                "name": "EMERGENCIES_COORDS",
+                "shape": [-1, 2],
+                "datatype": "FP64"
+            }
+        ]
+
+    def get_output_types(self) -> List[Dict]:
+        return [
+            {
+                "name": "predictions",
+                "shape": [1],
+                "datatype": "BINARY"
+            }
+        ]
+
     def load(self):
         """
         This method is called once upon server startup.
         """
-
-        """
-        print(f"PatrolRoutingModel {self.name}: loading embedded XMPP server")
-        self.server_instance = Server(Parameters(
-            database_in_memory=True
-        ))
-        self.server_task = asyncio.create_task(
-            self.server_instance.run_server()
-        )
-
-        print(f"PatrolRoutingModel {self.name}: Server ready to process requests")
-        """
-
-        print(f"PatrolRoutingModel {self.name}: Model loading done. Ready to accept requests")
         self.ready = True
 
     async def predict(self,
@@ -90,8 +96,8 @@ class PatrolRoutingModel(kserve.Model):
         try:
             patrols = json.loads(parameters["patrols"])
             emergency_delay = parameters["emergencyDelay"].split(";")
-        except KeyError as e:
-            raise BadParametersException("Bad request")
+        except KeyError:
+            raise BadParametersException("Bad request, missing <patrols> or <emergencyDelay> on \"parameters\"")
 
         emergencies = [i for i in inputs if i.name == EMERGENCIES_COORDS_KEY]
 
@@ -100,13 +106,12 @@ class PatrolRoutingModel(kserve.Model):
         emergencies = emergencies[0]
 
         if len(emergencies.data) != len(emergency_delay):
-            raise BadParametersException(f"Number of elements in emergencyDelay is {len(emergency_delay)}, and number of emergencies is {len(emergencies)}. They must be identical")
-
-
+            raise BadParametersException("Number of elements in emergencyDelay is {}, and number of emergencies is {}. They must be identical"
+                                         .format(len(emergency_delay), len(emergencies)))
 
         config = {
             "simulation_name": "kserve_sim",
-            # "max_time": 20,
+            "max_time": parameters.get("max_time", 600),
             "transport_strategy": "simfleet.common.lib.services.strategies.police.FSMPoliceBehaviour",
             "customer_strategy": "simfleet.common.lib.customers.strategies.emergency.EmergencyBehaviour",
             "mobility_metrics": "simfleet.metrics.lib.policestatistics.PoliceStatisticsClass",
@@ -189,7 +194,7 @@ class PatrolRoutingModel(kserve.Model):
                 password=simfleet_config.simulation_password
             )
 
-            print(f"Starting XMPP server instance")
+            print("Starting XMPP server instance")
             try:
                 logging.getLogger('pyjabber').setLevel(logging.WARNING)
 
@@ -201,9 +206,9 @@ class PatrolRoutingModel(kserve.Model):
                 )
                 await self.server_instance.ready.wait()
 
-                print(f"XMPP server ready")
+                print("XMPP server ready")
 
-                print(f"Starting simulation")
+                print("Starting simulation")
                 await simulator.start()
                 simulator.run()
 
@@ -228,8 +233,8 @@ class PatrolRoutingModel(kserve.Model):
                 }
 
 if __name__ == "__main__":
-    parser = kserve.model_server.parser
+    parser = model_server.parser
     args, _ = parser.parse_known_args()
     
     model = PatrolRoutingModel(args.model_name)
-    kserve.ModelServer().start([model])
+    ModelServer().start([model])
